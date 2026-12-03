@@ -1,26 +1,16 @@
 @echo off
-title Tetris DSA Edition
-echo ==============================================
-echo   Starting Tetris DSA Edition (Full-Stack)
-echo ==============================================
-echo.
-
-echo Starting Backend Server on port 5000...
-start "Tetris Backend" cmd /k "cd server && npm start"
-
-timeout /t 2 /nobreak >nul
-
-echo Starting Frontend Web App on port 5173...
-start "Tetris Frontend" cmd /k "cd client && npm run dev"
-
-timeout /t 2 /nobreak >nul
-
-echo Opening browser at http://localhost:5173...
-start http://localhost:5173
-
-echo.
-echo ==============================================
-echo   Tetris is running! Keep the windows open.
-echo ==============================================
-pause
-
+cd /d "%~dp0"
+where clang++ >nul 2>&1
+if errorlevel 1 (
+  echo clang++ was not found. Install LLVM/Clang and add it to PATH.
+  pause
+  exit /b 1
+)
+if not exist build mkdir build
+clang++ -std=c++17 -municode -mwindows cpp/gui.cpp -o build/tetris-gui.exe -lgdi32 -luser32
+if errorlevel 1 (
+  echo Build failed.
+  pause
+  exit /b 1
+)
+start "" "%~dp0build\tetris-gui.exe"
