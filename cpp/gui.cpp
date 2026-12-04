@@ -2,38 +2,404 @@
 #define UNICODE
 #endif
 #define _UNICODE
+
 #include <windows.h>
 #include <windowsx.h>
 #include <sstream>
 #include <string>
-#include "game.hpp"
-using namespace tetris;
-namespace {
-Game game;
-std::wstring toWStr(int v){std::wostringstream oss;oss<<v;return oss.str();}
-const COLORREF bg=RGB(12,16,30), panel=RGB(23,29,47), muted=RGB(143,155,181), white=RGB(238,243,255), accent=RGB(100,220,231);
-const COLORREF colors[]={RGB(0,0,0),RGB(65,210,230),RGB(248,207,68),RGB(174,109,236),RGB(79,207,145),RGB(239,103,121),RGB(94,140,239),RGB(250,168,86)};
-constexpr int bx=240, by=100, cell=25;
-void rect(HDC dc,int x,int y,int w,int h,COLORREF color){HBRUSH b=CreateSolidBrush(color);RECT r{x,y,x+w,y+h};FillRect(dc,&r,b);DeleteObject(b);}
-void text(HDC dc,int x,int y,const std::wstring& str,int size,COLORREF color,int weight=FW_NORMAL){HFONT f=CreateFontW(-size,0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");auto old=SelectObject(dc,f);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color);TextOutW(dc,x,y,str.c_str(),(int)str.size());SelectObject(dc,old);DeleteObject(f);}
-void block(HDC dc,int x,int y,int size,int type,bool ghost=false){COLORREF c=colors[type+1];if(ghost){rect(dc,x+2,y+2,size-4,size-4,RGB(47,64,78));rect(dc,x+5,y+5,size-10,size-10,RGB(17,25,39));}else{rect(dc,x+1,y+1,size-2,size-2,c);rect(dc,x+3,y+3,size-6,3,RGB(220,238,245));}}
-void mini(HDC dc,int type,int x,int y){if(type<0){text(dc,x+20,y+10,L"—",20,muted);return;}for(auto c:shapes[type][0])block(dc,x+c[0]*15,y+c[1]*15,15,type);}
-void button(HDC dc,int x,int y,int w,const wchar_t* label,bool primary=false){rect(dc,x,y,w,34,primary?RGB(59,134,150):RGB(40,49,70));text(dc,x+12,y+7,label,15,white,FW_SEMIBOLD);}
-void draw(HDC dc){
- rect(dc,0,0,760,680,bg);text(dc,35,25,L"BLOCK / C++",25,white,FW_BOLD);text(dc,36,58,L"A CLASSIC, REBUILT",11,accent,FW_BOLD);
- rect(dc,225,85,280,530,RGB(36,46,65));rect(dc,bx,by,250,500,RGB(15,22,36));
- for(int y=0;y<20;y++)for(int x=0;x<10;x++){rect(dc,bx+x*cell,by+y*cell,cell-1,cell-1,RGB(21,29,45));int v=game.s.board[y+Hidden][x];if(v)block(dc,bx+x*cell,by+y*cell,cell,v-1);}
- if(!game.s.over){Piece p=game.s.active;p.y=game.ghost();for(auto c:shapes[p.type][p.rot]){int x=p.x+c[0],y=p.y+c[1]-Hidden;if(y>=0&&y<20)block(dc,bx+x*cell,by+y*cell,cell,p.type,true);}p=game.s.active;for(auto c:shapes[p.type][p.rot]){int x=p.x+c[0],y=p.y+c[1]-Hidden;if(y>=0&&y<20)block(dc,bx+x*cell,by+y*cell,cell,p.type);}}
- rect(dc,35,100,165,100,panel);text(dc,50,112,L"HOLD",13,muted,FW_BOLD);mini(dc,game.s.hold,85,148);
- rect(dc,35,215,165,145,panel);text(dc,50,228,L"SCORE",13,muted,FW_BOLD);text(dc,50,250,toWStr(game.s.score),27,white,FW_BOLD);text(dc,50,300,L"LINES  "+toWStr(game.s.lines),14,muted);text(dc,50,326,L"LEVEL  "+toWStr(game.s.level),14,muted);
- rect(dc,530,100,195,240,panel);text(dc,545,112,L"NEXT UP",13,muted,FW_BOLD);for(int i=0;i<5;i++)mini(dc,game.s.queue[i],590,145+i*37);
- rect(dc,530,355,195,200,panel);text(dc,545,367,L"CONTROLS",13,muted,FW_BOLD);text(dc,545,393,L"← →   Move",14,white);text(dc,545,417,L"↑ / X   Rotate",14,white);text(dc,545,441,L"↓         Soft drop",14,white);text(dc,545,465,L"SPACE  Hard drop",14,white);text(dc,545,489,L"C  Hold    U  Undo",14,white);text(dc,545,513,L"P  Pause   R  Restart",14,white);
- button(dc,35,380,165,game.s.paused?L"Resume  [P]":L"Pause  [P]");button(dc,35,425,165,L"Restart  [R]",true);
- if(game.s.paused||game.s.over){rect(dc,245,295,240,100,RGB(34,43,62));text(dc,285,313,game.s.over?L"GAME OVER":L"PAUSED",23,white,FW_BOLD);text(dc,260,350,game.s.over?L"R: restart   U: undo":L"Press P to resume",14,muted);}
- text(dc,240,625,L"STACK SMART. PLAY ON.",12,muted,FW_BOLD);
-}
-void resetTimer(HWND w){SetTimer(w,1,game.gravity(),nullptr);}
-LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){switch(msg){case WM_CREATE:resetTimer(w);return 0;case WM_TIMER:if(wp==1&&!game.s.paused&&!game.s.over){int prevLvl=game.s.level;game.tick();if(game.s.level!=prevLvl)resetTimer(w);InvalidateRect(w,nullptr,FALSE);}return 0;case WM_KEYDOWN:{int prevLvl=game.s.level;switch(wp){case VK_LEFT:case 'A':game.move(-1);break;case VK_RIGHT:case 'D':game.move(1);break;case VK_DOWN:case 'S':game.tick(true);break;case VK_UP:case 'X':game.rotate(1);break;case 'Z':game.rotate(-1);break;case VK_SPACE:game.drop();break;case 'C':case VK_SHIFT:game.hold();break;case 'U':game.undo();resetTimer(w);break;case 'P':case VK_ESCAPE:if(!game.s.over){game.s.paused=!game.s.paused;if(!game.s.paused)resetTimer(w);}break;case 'R':game=Game();resetTimer(w);break;}if(game.s.level!=prevLvl)resetTimer(w);InvalidateRect(w,nullptr,FALSE);return 0;}case WM_LBUTTONDOWN:{int x=GET_X_LPARAM(lp),y=GET_Y_LPARAM(lp);if(x>=35&&x<200&&y>=380&&y<414&&!game.s.over){game.s.paused=!game.s.paused;if(!game.s.paused)resetTimer(w);}if(x>=35&&x<200&&y>=425&&y<459){game=Game();resetTimer(w);}InvalidateRect(w,nullptr,FALSE);return 0;}case WM_ERASEBKGND:return 1;case WM_PAINT:{PAINTSTRUCT ps;HDC dc=BeginPaint(w,&ps);HDC mem=CreateCompatibleDC(dc);HBITMAP bitmap=CreateCompatibleBitmap(dc,760,680);auto old=SelectObject(mem,bitmap);draw(mem);BitBlt(dc,0,0,760,680,mem,0,0,SRCCOPY);SelectObject(mem,old);DeleteObject(bitmap);DeleteDC(mem);EndPaint(w,&ps);return 0;}case WM_DESTROY:KillTimer(w,1);PostQuitMessage(0);return 0;}return DefWindowProcW(w,msg,wp,lp);}
-}
-int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int show){WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"TetrisCppWindow";wc.hCursor=LoadCursor(nullptr,IDC_ARROW);if(!RegisterClassW(&wc))return 1;RECT r{0,0,760,680};AdjustWindowRect(&r,WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX,FALSE);HWND w=CreateWindowW(wc.lpszClassName,L"Tetris C++",WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,nullptr,nullptr,instance,nullptr);if(!w)return 1;ShowWindow(w,show?show:SW_SHOWNORMAL);UpdateWindow(w);SetForegroundWindow(w);MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}return (int)msg.wParam;}
 
+#include "game.hpp"
+
+using namespace tetris;
+
+namespace {
+
+constexpr int kWindowWidth = 760;
+constexpr int kWindowHeight = 680;
+constexpr int kBoardX = 240;
+constexpr int kBoardY = 100;
+constexpr int kCellSize = 25;
+constexpr int kVisibleRows = 20;
+constexpr UINT_PTR kGravityTimerId = 1;
+
+constexpr int kButtonX = 35;
+constexpr int kButtonWidth = 165;
+constexpr int kButtonHeight = 34;
+constexpr int kPauseButtonY = 380;
+constexpr int kRestartButtonY = 425;
+
+namespace theme {
+const COLORREF kBg = RGB(12, 16, 30);
+const COLORREF kPanel = RGB(23, 29, 47);
+const COLORREF kBoardFrame = RGB(36, 46, 65);
+const COLORREF kBoardBg = RGB(15, 22, 36);
+const COLORREF kGridCell = RGB(21, 29, 45);
+const COLORREF kMuted = RGB(143, 155, 181);
+const COLORREF kWhite = RGB(238, 243, 255);
+const COLORREF kAccent = RGB(100, 220, 231);
+const COLORREF kGhostBorder = RGB(47, 64, 78);
+const COLORREF kGhostInner = RGB(17, 25, 39);
+const COLORREF kBlockHighlight = RGB(220, 238, 245);
+const COLORREF kButtonPrimary = RGB(59, 134, 150);
+const COLORREF kButtonSecondary = RGB(40, 49, 70);
+const COLORREF kOverlayBg = RGB(34, 43, 62);
+
+const COLORREF kPieceColors[] = {
+    RGB(0, 0, 0),       // Empty
+    RGB(65, 210, 230),  // I
+    RGB(248, 207, 68),  // O
+    RGB(174, 109, 236), // T
+    RGB(79, 207, 145),  // S
+    RGB(239, 103, 121), // Z
+    RGB(94, 140, 239),  // J
+    RGB(250, 168, 86),  // L
+};
+} // namespace theme
+
+Game g_game;
+
+std::wstring toWStr(int value) {
+    std::wostringstream oss;
+    oss << value;
+    return oss.str();
+}
+
+void drawRect(HDC dc, int x, int y, int width, int height, COLORREF color) {
+    HBRUSH brush = CreateSolidBrush(color);
+    RECT rect{x, y, x + width, y + height};
+    FillRect(dc, &rect, brush);
+    DeleteObject(brush);
+}
+
+void drawText(HDC dc,
+              int x,
+              int y,
+              const std::wstring& str,
+              int size,
+              COLORREF color,
+              int weight = FW_NORMAL) {
+    HFONT font = CreateFontW(
+        -size, 0, 0, 0, weight, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    HGDIOBJ oldFont = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color);
+    TextOutW(dc, x, y, str.c_str(), static_cast<int>(str.size()));
+    SelectObject(dc, oldFont);
+    DeleteObject(font);
+}
+
+void drawBlock(HDC dc, int x, int y, int size, int pieceType, bool isGhost = false) {
+    if (isGhost) {
+        drawRect(dc, x + 2, y + 2, size - 4, size - 4, theme::kGhostBorder);
+        drawRect(dc, x + 5, y + 5, size - 10, size - 10, theme::kGhostInner);
+        return;
+    }
+    const COLORREF color = theme::kPieceColors[pieceType + 1];
+    drawRect(dc, x + 1, y + 1, size - 2, size - 2, color);
+    drawRect(dc, x + 3, y + 3, size - 6, 3, theme::kBlockHighlight);
+}
+
+void drawMiniPiece(HDC dc, int pieceType, int x, int y) {
+    if (pieceType < 0) {
+        drawText(dc, x + 20, y + 10, L"\u2014", 20, theme::kMuted);
+        return;
+    }
+    constexpr int kMiniCell = 15;
+    for (const auto& cell : shapes[pieceType][0]) {
+        drawBlock(dc, x + cell[0] * kMiniCell, y + cell[1] * kMiniCell, kMiniCell, pieceType);
+    }
+}
+
+void drawButton(HDC dc, int x, int y, int width, const wchar_t* label, bool primary = false) {
+    const COLORREF fill = primary ? theme::kButtonPrimary : theme::kButtonSecondary;
+    drawRect(dc, x, y, width, kButtonHeight, fill);
+    drawText(dc, x + 12, y + 7, label, 15, theme::kWhite, FW_SEMIBOLD);
+}
+
+void drawPlayfield(HDC dc) {
+    drawRect(dc, 225, 85, 280, 530, theme::kBoardFrame);
+    drawRect(dc, kBoardX, kBoardY, W * kCellSize, kVisibleRows * kCellSize, theme::kBoardBg);
+
+    for (int y = 0; y < kVisibleRows; ++y) {
+        for (int x = 0; x < W; ++x) {
+            const int px = kBoardX + x * kCellSize;
+            const int py = kBoardY + y * kCellSize;
+            drawRect(dc, px, py, kCellSize - 1, kCellSize - 1, theme::kGridCell);
+
+            const int cellValue = g_game.s.board[y + Hidden][x];
+            if (cellValue != 0) {
+                drawBlock(dc, px, py, kCellSize, cellValue - 1);
+            }
+        }
+    }
+
+    if (g_game.s.over) {
+        return;
+    }
+
+    // Draw ghost landing preview first, then active piece on top.
+    const int ghostY = g_game.ghost();
+    const Piece& active = g_game.s.active;
+    for (const auto& cell : shapes[active.type][active.rot]) {
+        const int x = active.x + cell[0];
+        const int y = ghostY + cell[1] - Hidden;
+        if (y >= 0 && y < kVisibleRows) {
+            drawBlock(dc, kBoardX + x * kCellSize, kBoardY + y * kCellSize, kCellSize, active.type, true);
+        }
+    }
+    for (const auto& cell : shapes[active.type][active.rot]) {
+        const int x = active.x + cell[0];
+        const int y = active.y + cell[1] - Hidden;
+        if (y >= 0 && y < kVisibleRows) {
+            drawBlock(dc, kBoardX + x * kCellSize, kBoardY + y * kCellSize, kCellSize, active.type);
+        }
+    }
+}
+
+void drawSidePanels(HDC dc) {
+    // Left column: Hold, Score/Lines/Level, Buttons
+    drawRect(dc, 35, 100, 165, 100, theme::kPanel);
+    drawText(dc, 50, 112, L"HOLD", 13, theme::kMuted, FW_BOLD);
+    drawMiniPiece(dc, g_game.s.hold, 85, 148);
+
+    drawRect(dc, 35, 215, 165, 145, theme::kPanel);
+    drawText(dc, 50, 228, L"SCORE", 13, theme::kMuted, FW_BOLD);
+    drawText(dc, 50, 250, toWStr(g_game.s.score), 27, theme::kWhite, FW_BOLD);
+    drawText(dc, 50, 300, L"LINES  " + toWStr(g_game.s.lines), 14, theme::kMuted);
+    drawText(dc, 50, 326, L"LEVEL  " + toWStr(g_game.s.level), 14, theme::kMuted);
+
+    drawButton(dc, kButtonX, kPauseButtonY, kButtonWidth,
+               g_game.s.paused ? L"Resume  [P]" : L"Pause  [P]");
+    drawButton(dc, kButtonX, kRestartButtonY, kButtonWidth, L"Restart  [R]", true);
+
+    // Right column: Next Up queue and Controls legend
+    drawRect(dc, 530, 100, 195, 240, theme::kPanel);
+    drawText(dc, 545, 112, L"NEXT UP", 13, theme::kMuted, FW_BOLD);
+    for (int i = 0; i < 5; ++i) {
+        drawMiniPiece(dc, g_game.s.queue[i], 590, 145 + i * 37);
+    }
+
+    drawRect(dc, 530, 355, 195, 200, theme::kPanel);
+    drawText(dc, 545, 367, L"CONTROLS", 13, theme::kMuted, FW_BOLD);
+    drawText(dc, 545, 393, L"\u2190 \u2192   Move", 14, theme::kWhite);
+    drawText(dc, 545, 417, L"\u2191 / X   Rotate", 14, theme::kWhite);
+    drawText(dc, 545, 441, L"\u2193         Soft drop", 14, theme::kWhite);
+    drawText(dc, 545, 465, L"SPACE  Hard drop", 14, theme::kWhite);
+    drawText(dc, 545, 489, L"C  Hold    U  Undo", 14, theme::kWhite);
+    drawText(dc, 545, 513, L"P  Pause   R  Restart", 14, theme::kWhite);
+}
+
+void drawStatusOverlay(HDC dc) {
+    if (!g_game.s.paused && !g_game.s.over) {
+        return;
+    }
+    drawRect(dc, 245, 295, 240, 100, theme::kOverlayBg);
+    drawText(dc, 285, 313,
+             g_game.s.over ? L"GAME OVER" : L"PAUSED",
+             23, theme::kWhite, FW_BOLD);
+    drawText(dc, 260, 350,
+             g_game.s.over ? L"R: restart   U: undo" : L"Press P to resume",
+             14, theme::kMuted);
+}
+
+void drawFrame(HDC dc) {
+    drawRect(dc, 0, 0, kWindowWidth, kWindowHeight, theme::kBg);
+    drawText(dc, 35, 25, L"BLOCK / C++", 25, theme::kWhite, FW_BOLD);
+    drawText(dc, 36, 58, L"A CLASSIC, REBUILT", 11, theme::kAccent, FW_BOLD);
+
+    drawPlayfield(dc);
+    drawSidePanels(dc);
+    drawStatusOverlay(dc);
+
+    drawText(dc, 240, 625, L"STACK SMART. PLAY ON.", 12, theme::kMuted, FW_BOLD);
+}
+
+void resetGravityTimer(HWND hwnd) {
+    SetTimer(hwnd, kGravityTimerId, g_game.gravity(), nullptr);
+}
+
+void togglePause(HWND hwnd) {
+    if (g_game.s.over) {
+        return;
+    }
+    g_game.s.paused = !g_game.s.paused;
+    if (!g_game.s.paused) {
+        resetGravityTimer(hwnd);
+    }
+}
+
+void restartGame(HWND hwnd) {
+    g_game = Game();
+    resetGravityTimer(hwnd);
+}
+
+void handleKeyDown(HWND hwnd, WPARAM key) {
+    const int prevLevel = g_game.s.level;
+
+    switch (key) {
+    case VK_LEFT:
+    case 'A':
+        g_game.move(-1);
+        break;
+    case VK_RIGHT:
+    case 'D':
+        g_game.move(1);
+        break;
+    case VK_DOWN:
+    case 'S':
+        g_game.tick(true);
+        break;
+    case VK_UP:
+    case 'X':
+        g_game.rotate(1);
+        break;
+    case 'Z':
+        g_game.rotate(-1);
+        break;
+    case VK_SPACE:
+        g_game.drop();
+        break;
+    case 'C':
+    case VK_SHIFT:
+        g_game.hold();
+        break;
+    case 'U':
+        g_game.undo();
+        resetGravityTimer(hwnd);
+        break;
+    case 'P':
+    case VK_ESCAPE:
+        togglePause(hwnd);
+        break;
+    case 'R':
+        restartGame(hwnd);
+        break;
+    default:
+        break;
+    }
+
+    if (g_game.s.level != prevLevel) {
+        resetGravityTimer(hwnd);
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+void handleLeftClick(HWND hwnd, LPARAM lParam) {
+    const int x = GET_X_LPARAM(lParam);
+    const int y = GET_Y_LPARAM(lParam);
+
+    const bool insideButtonColumn = (x >= kButtonX && x < kButtonX + kButtonWidth);
+    if (insideButtonColumn && y >= kPauseButtonY && y < kPauseButtonY + kButtonHeight) {
+        togglePause(hwnd);
+    } else if (insideButtonColumn && y >= kRestartButtonY && y < kRestartButtonY + kButtonHeight) {
+        restartGame(hwnd);
+    }
+
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+void handlePaint(HWND hwnd) {
+    PAINTSTRUCT ps{};
+    HDC screenDc = BeginPaint(hwnd, &ps);
+    HDC memoryDc = CreateCompatibleDC(screenDc);
+    HBITMAP backBuffer = CreateCompatibleBitmap(screenDc, kWindowWidth, kWindowHeight);
+    HGDIOBJ oldBitmap = SelectObject(memoryDc, backBuffer);
+
+    drawFrame(memoryDc);
+    BitBlt(screenDc, 0, 0, kWindowWidth, kWindowHeight, memoryDc, 0, 0, SRCCOPY);
+
+    SelectObject(memoryDc, oldBitmap);
+    DeleteObject(backBuffer);
+    DeleteDC(memoryDc);
+    EndPaint(hwnd, &ps);
+}
+
+LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+    case WM_CREATE:
+        resetGravityTimer(hwnd);
+        return 0;
+
+    case WM_TIMER:
+        if (wParam == kGravityTimerId && !g_game.s.paused && !g_game.s.over) {
+            const int prevLevel = g_game.s.level;
+            g_game.tick();
+            if (g_game.s.level != prevLevel) {
+                resetGravityTimer(hwnd);
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+
+    case WM_KEYDOWN:
+        handleKeyDown(hwnd, wParam);
+        return 0;
+
+    case WM_LBUTTONDOWN:
+        handleLeftClick(hwnd, lParam);
+        return 0;
+
+    case WM_ERASEBKGND:
+        return 1; // Suppress background erase; WM_PAINT draws a full off-screen buffer.
+
+    case WM_PAINT:
+        handlePaint(hwnd);
+        return 0;
+
+    case WM_DESTROY:
+        KillTimer(hwnd, kGravityTimerId);
+        PostQuitMessage(0);
+        return 0;
+
+    default:
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+}
+
+} // namespace
+
+int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int showCmd) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = windowProc;
+    wc.hInstance = instance;
+    wc.lpszClassName = L"TetrisCppWindow";
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+
+    if (!RegisterClassW(&wc)) {
+        return 1;
+    }
+
+    const DWORD windowStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    RECT rect{0, 0, kWindowWidth, kWindowHeight};
+    AdjustWindowRect(&rect, windowStyle, FALSE);
+
+    HWND hwnd = CreateWindowW(
+        wc.lpszClassName,
+        L"Tetris C++",
+        windowStyle,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        rect.right - rect.left,
+        rect.bottom - rect.top,
+        nullptr,
+        nullptr,
+        instance,
+        nullptr);
+
+    if (!hwnd) {
+        return 1;
+    }
+
+    ShowWindow(hwnd, showCmd ? showCmd : SW_SHOWNORMAL);
+    UpdateWindow(hwnd);
+    SetForegroundWindow(hwnd);
+
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return static_cast<int>(msg.wParam);
+}

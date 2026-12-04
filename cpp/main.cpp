@@ -1,58 +1,289 @@
 #include "game.hpp"
+
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
+
 #ifdef _WIN32
 #include <conio.h>
 #include <windows.h>
 #else
-#include <thread>
-#include <termios.h>
-#include <unistd.h>
 #include <sys/select.h>
+#include <termios.h>
+#include <thread>
+#include <unistd.h>
 #endif
+
 using namespace tetris;
-#ifndef _WIN32
-using namespace std;
-struct Terminal { termios old{}; Terminal(){tcgetattr(STDIN_FILENO,&old);termios t=old;t.c_lflag &= ~(ICANON|ECHO);t.c_cc[VMIN]=0;t.c_cc[VTIME]=0;tcsetattr(STDIN_FILENO,TCSANOW,&t);} ~Terminal(){tcsetattr(STDIN_FILENO,TCSANOW,&old);} };
-int key(){fd_set f;FD_ZERO(&f);FD_SET(STDIN_FILENO,&f);timeval t{0,0};if(select(STDIN_FILENO+1,&f,nullptr,nullptr,&t)<=0)return -1;unsigned char c;if(read(STDIN_FILENO,&c,1)!=1)return -1;if(c==27){char seq[2];if(read(STDIN_FILENO,&seq[0],1)==1&&seq[0]=='['&&read(STDIN_FILENO,&seq[1],1)==1){if(seq[1]=='A')return 256+72;if(seq[1]=='B')return 256+80;if(seq[1]=='C')return 256+77;if(seq[1]=='D')return 256+75;}return 'p';}return tolower(c);}
-#else
-int key(){if(!_kbhit())return -1;int c=_getch();if(c==0||c==224)return 256+_getch();return tolower(c);}
-#endif
-void render(const Game& g){
+
+namespace {
+
+enum KeyCode {
+    kKeyUp = 256 + 72,
+    kKeyLeft = 256 + 75,
+    kKeyRight = 256 + 77,
+    kKeyDown = 256 + 80,
+};
+
 #ifdef _WIN32
- HANDLE h=GetStdHandle(STD_OUTPUT_HANDLE); COORD pos{0,0};SetConsoleCursorPosition(h,pos);
-#else
- cout << "\033[H";
-#endif
- auto board=g.s.board; if(!g.s.over){Piece p=g.s.active;p.y=g.ghost();for(auto c:shapes[p.type][p.rot]){int x=p.x+c[0],y=p.y+c[1];if(y>=0&&y<H&&!board[y][x])board[y][x]=-1;}p=g.s.active;for(auto c:shapes[p.type][p.rot]){int x=p.x+c[0],y=p.y+c[1];if(y>=0&&y<H)board[y][x]=p.type+1;}}
- cout<<"  TETRIS C++                         \n  +--------------------+             \n";
- for(int y=Hidden;y<H;++y){cout<<"  |";for(int x=0;x<W;++x){int v=board[y][x];cout<<(v==-1?"..":v?"[]":"  ");}cout<<"|";if(y==1+Hidden)cout<<"  Score: "<<g.s.score<<"          ";if(y==2+Hidden)cout<<"  Lines: "<<g.s.lines<<"          ";if(y==3+Hidden)cout<<"  Level: "<<g.s.level<<"          ";if(y==5+Hidden)cout<<"  Hold: "<<(g.s.hold<0?'-':names[g.s.hold])<<"          ";if(y==7+Hidden){cout<<"  Next: ";for(int i=0;i<5;++i)cout<<names[g.s.queue[i]]<<' ';}cout<<"             \n";}
- cout<<"  +--------------------+                  \n";
- cout<<"  Arrows: move/drop   Up/X: rotate        \n  Z: rotate back  Space: hard drop         \n  C: hold  U: undo  P: pause  R: restart  Q: quit\n";
- cout<<(g.s.over?"  GAME OVER - R to restart, U to undo     ":g.s.paused?"  PAUSED                                  ":"                                          ")<<"\n"<<flush;
-}
-int main(){
-#ifndef _WIN32
- if(!isatty(STDIN_FILENO)){cerr<<"Run this game in a terminal.\n";return 1;} Terminal terminal;cout<<"\033[2J\033[?25l";
-#else
- HANDLE h=GetStdHandle(STD_OUTPUT_HANDLE);CONSOLE_CURSOR_INFO cursor;GetConsoleCursorInfo(h,&cursor);auto old=cursor;cursor.bVisible=FALSE;SetConsoleCursorInfo(h,&cursor);system("cls");
-#endif
- Game g;auto last=chrono::steady_clock::now();bool running=true;render(g);
- while(running){int c=key();bool changed=c!=-1;switch(c){case 256+75:case 'a':g.move(-1);break;case 256+77:case 'd':g.move(1);break;case 256+80:case 's':g.tick(true);break;case 256+72:case 'x':g.rotate(1);break;case 'z':g.rotate(-1);break;case ' ':g.drop();break;case 'c':g.hold();break;case 'u':g.undo();break;case 27:case 'p':if(!g.s.over)g.s.paused=!g.s.paused;last=chrono::steady_clock::now();break;case 'r':g=Game();last=chrono::steady_clock::now();break;case 'q':running=false;break;}
- auto now=chrono::steady_clock::now();if(!g.s.paused&&!g.s.over&&chrono::duration_cast<chrono::milliseconds>(now-last).count()>=g.gravity()){g.tick();last=now;changed=true;}if(changed&&running)render(g);
-#ifdef _WIN32
- Sleep(10);
-#else
- this_thread::sleep_for(chrono::milliseconds(10));
-#endif
- }
-#ifdef _WIN32
- SetConsoleCursorInfo(h,&old);
-#else
- cout<<"\033[?25h";
-#endif
- cout<<"\n";
+
+struct ConsoleSession {
+    HANDLE handle = GetStdHandle(STD_OUTPUT_HANDLE);
+    CONSOLE_CURSOR_INFO previousCursor{};
+
+    ConsoleSession() {
+        GetConsoleCursorInfo(handle, &previousCursor);
+        CONSOLE_CURSOR_INFO hidden = previousCursor;
+        hidden.bVisible = FALSE;
+        SetConsoleCursorInfo(handle, &hidden);
+        std::system("cls");
+    }
+
+    ~ConsoleSession() {
+        SetConsoleCursorInfo(handle, &previousCursor);
+        std::cout << "\n";
+    }
+};
+
+int readKey() {
+    if (!_kbhit()) {
+        return -1;
+    }
+    const int ch = _getch();
+    if (ch == 0 || ch == 224) {
+        return 256 + _getch();
+    }
+    return std::tolower(ch);
 }
 
+void moveCursorHome() {
+    HANDLE handle = GetStdHandle(STD_OUTPUT_HANDLE);
+    COORD origin{0, 0};
+    SetConsoleCursorPosition(handle, origin);
+}
 
+void sleepMs(int ms) {
+    Sleep(static_cast<DWORD>(ms));
+}
+
+#else
+
+struct ConsoleSession {
+    termios previous{};
+
+    ConsoleSession() {
+        tcgetattr(STDIN_FILENO, &previous);
+        termios raw = previous;
+        raw.c_lflag &= ~(ICANON | ECHO);
+        raw.c_cc[VMIN] = 0;
+        raw.c_cc[VTIME] = 0;
+        tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+        std::cout << "\033[2J\033[?25l";
+    }
+
+    ~ConsoleSession() {
+        tcsetattr(STDIN_FILENO, TCSANOW, &previous);
+        std::cout << "\033[?25h\n";
+    }
+};
+
+int readKey() {
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(STDIN_FILENO, &set);
+    timeval timeout{0, 0};
+    if (select(STDIN_FILENO + 1, &set, nullptr, nullptr, &timeout) <= 0) {
+        return -1;
+    }
+
+    unsigned char ch = 0;
+    if (read(STDIN_FILENO, &ch, 1) != 1) {
+        return -1;
+    }
+    if (ch == 27) {
+        char seq[2]{};
+        if (read(STDIN_FILENO, &seq[0], 1) == 1 && seq[0] == '[' &&
+            read(STDIN_FILENO, &seq[1], 1) == 1) {
+            if (seq[1] == 'A') return kKeyUp;
+            if (seq[1] == 'B') return kKeyDown;
+            if (seq[1] == 'C') return kKeyRight;
+            if (seq[1] == 'D') return kKeyLeft;
+        }
+        return 'p';
+    }
+    return std::tolower(ch);
+}
+
+void moveCursorHome() {
+    std::cout << "\033[H";
+}
+
+void sleepMs(int ms) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+
+#endif
+
+Board buildDisplayBoard(const Game& game) {
+    Board display = game.s.board;
+    if (game.s.over) {
+        return display;
+    }
+
+    // Stamp ghost piece (-1) first, then active piece on top.
+    const int ghostY = game.ghost();
+    const Piece& active = game.s.active;
+    for (const auto& cell : shapes[active.type][active.rot]) {
+        const int x = active.x + cell[0];
+        const int y = ghostY + cell[1];
+        if (y >= 0 && y < H && display[y][x] == 0) {
+            display[y][x] = -1;
+        }
+    }
+    for (const auto& cell : shapes[active.type][active.rot]) {
+        const int x = active.x + cell[0];
+        const int y = active.y + cell[1];
+        if (y >= 0 && y < H) {
+            display[y][x] = active.type + 1;
+        }
+    }
+    return display;
+}
+
+void renderSideInfo(const Game& game, int visibleRow) {
+    if (visibleRow == 1) {
+        std::cout << "  Score: " << game.s.score << "          ";
+    } else if (visibleRow == 2) {
+        std::cout << "  Lines: " << game.s.lines << "          ";
+    } else if (visibleRow == 3) {
+        std::cout << "  Level: " << game.s.level << "          ";
+    } else if (visibleRow == 5) {
+        const char heldChar = (game.s.hold < 0) ? '-' : names[game.s.hold];
+        std::cout << "  Hold: " << heldChar << "          ";
+    } else if (visibleRow == 7) {
+        std::cout << "  Next: ";
+        for (int i = 0; i < 5; ++i) {
+            std::cout << names[game.s.queue[i]] << ' ';
+        }
+    }
+}
+
+void render(const Game& game) {
+    moveCursorHome();
+    const Board display = buildDisplayBoard(game);
+
+    std::cout << "  TETRIS C++                         \n"
+              << "  +--------------------+             \n";
+
+    for (int y = Hidden; y < H; ++y) {
+        std::cout << "  |";
+        for (int x = 0; x < W; ++x) {
+            const int value = display[y][x];
+            std::cout << (value == -1 ? ".." : (value != 0 ? "[]" : "  "));
+        }
+        std::cout << "|";
+        renderSideInfo(game, y - Hidden);
+        std::cout << "             \n";
+    }
+
+    std::cout << "  +--------------------+                  \n"
+              << "  Arrows: move/drop   Up/X: rotate        \n"
+              << "  Z: rotate back  Space: hard drop         \n"
+              << "  C: hold  U: undo  P: pause  R: restart  Q: quit\n";
+
+    if (game.s.over) {
+        std::cout << "  GAME OVER - R to restart, U to undo     ";
+    } else if (game.s.paused) {
+        std::cout << "  PAUSED                                  ";
+    } else {
+        std::cout << "                                          ";
+    }
+    std::cout << "\n" << std::flush;
+}
+
+} // namespace
+
+int main() {
+#ifndef _WIN32
+    if (!isatty(STDIN_FILENO)) {
+        std::cerr << "Run this game in a terminal.\n";
+        return 1;
+    }
+#endif
+
+    ConsoleSession console;
+    Game game;
+    auto lastGravity = std::chrono::steady_clock::now();
+    bool running = true;
+
+    render(game);
+
+    while (running) {
+        const int key = readKey();
+        bool dirty = (key != -1);
+
+        switch (key) {
+        case kKeyLeft:
+        case 'a':
+            game.move(-1);
+            break;
+        case kKeyRight:
+        case 'd':
+            game.move(1);
+            break;
+        case kKeyDown:
+        case 's':
+            game.tick(true);
+            break;
+        case kKeyUp:
+        case 'x':
+            game.rotate(1);
+            break;
+        case 'z':
+            game.rotate(-1);
+            break;
+        case ' ':
+            game.drop();
+            break;
+        case 'c':
+            game.hold();
+            break;
+        case 'u':
+            game.undo();
+            break;
+        case 27:
+        case 'p':
+            if (!game.s.over) {
+                game.s.paused = !game.s.paused;
+            }
+            lastGravity = std::chrono::steady_clock::now();
+            break;
+        case 'r':
+            game = Game();
+            lastGravity = std::chrono::steady_clock::now();
+            break;
+        case 'q':
+            running = false;
+            break;
+        default:
+            break;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        const auto elapsedMs =
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - lastGravity).count();
+        if (!game.s.paused && !game.s.over && elapsedMs >= game.gravity()) {
+            game.tick();
+            lastGravity = now;
+            dirty = true;
+        }
+
+        if (dirty && running) {
+            render(game);
+        }
+        sleepMs(10);
+    }
+
+    return 0;
+}

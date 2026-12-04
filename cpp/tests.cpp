@@ -1,14 +1,93 @@
 #include "game.hpp"
+
 #include <cassert>
-#include <set>
 #include <iostream>
+#include <set>
+
 using namespace tetris;
-int main(){
- Game g(42);std::set<int> bag{g.s.active.type};for(int i=0;i<6;i++)bag.insert(g.s.queue[i]);assert(bag.size()==7);
- assert(!g.valid(Piece{0,0,-1,5}));assert(!g.valid(Piece{0,0,3,H-1}));
- auto before=g.s;g.drop();assert(g.s.score>0);g.undo();assert(g.s.board==before.board&&g.s.active.type==before.active.type&&g.s.queue==before.queue&&g.s.score==before.score);
- int original=g.s.active.type;g.hold();assert(g.s.hold==original&&!g.s.canHold);auto held=g.s.active;g.hold();assert(g.s.active.type==held.type);g.undo();assert(g.s.active.type==original&&g.s.hold==-1);
- Game l(1);l.s.board[H-1].fill(1);l.s.board[H-1][4]=0;l.s.board[H-1][5]=0;l.s.active={1,0,3,H-2};l.lock();assert(l.s.lines==1&&l.s.score==100);
- Game r(2);r.s.active={2,0,3,5};r.rotate(1);assert(r.s.active.rot==1);r.rotate(-1);assert(r.s.active.rot==0);
- std::cout<<"All C++ game tests passed.\n";
+
+namespace {
+
+void testSevenBag() {
+    Game game(42);
+    std::set<int> bag{game.s.active.type};
+    for (int i = 0; i < 6; ++i) {
+        bag.insert(game.s.queue[i]);
+    }
+    assert(bag.size() == 7);
+}
+
+void testBoundaryCollisions() {
+    Game game(42);
+    assert(!game.valid(Piece{0, 0, -1, 5}));
+    assert(!game.valid(Piece{0, 0, 3, H - 1}));
+}
+
+void testDropAndUndo() {
+    Game game(42);
+    const State before = game.s;
+
+    game.drop();
+    assert(game.s.score > 0);
+
+    game.undo();
+    assert(game.s.board == before.board);
+    assert(game.s.active.type == before.active.type);
+    assert(game.s.queue == before.queue);
+    assert(game.s.score == before.score);
+}
+
+void testHoldAndUndo() {
+    Game game(42);
+    const int originalType = game.s.active.type;
+
+    game.hold();
+    assert(game.s.hold == originalType);
+    assert(!game.s.canHold);
+
+    // Second consecutive hold in the same turn must be ignored.
+    const Piece heldPiece = game.s.active;
+    game.hold();
+    assert(game.s.active.type == heldPiece.type);
+
+    game.undo();
+    assert(game.s.active.type == originalType);
+    assert(game.s.hold == -1);
+}
+
+void testLineClearAndScoring() {
+    Game game(1);
+    game.s.board[H - 1].fill(1);
+    game.s.board[H - 1][4] = 0;
+    game.s.board[H - 1][5] = 0;
+    game.s.active = Piece{1, 0, 3, H - 2}; // O-piece fills columns 4 and 5 on bottom row.
+
+    game.lock();
+    assert(game.s.lines == 1);
+    assert(game.s.score == 100);
+}
+
+void testRotationAndBack() {
+    Game game(2);
+    game.s.active = Piece{2, 0, 3, 5}; // T-piece
+
+    game.rotate(1);
+    assert(game.s.active.rot == 1);
+
+    game.rotate(-1);
+    assert(game.s.active.rot == 0);
+}
+
+} // namespace
+
+int main() {
+    testSevenBag();
+    testBoundaryCollisions();
+    testDropAndUndo();
+    testHoldAndUndo();
+    testLineClearAndScoring();
+    testRotationAndBack();
+
+    std::cout << "All C++ game tests passed.\n";
+    return 0;
 }
