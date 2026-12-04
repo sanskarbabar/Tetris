@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <deque>
 #include <random>
@@ -11,7 +12,7 @@ constexpr int W=10, H=24, Hidden=4;
 using Cell=std::array<int,2>;
 using Shape=std::array<Cell,4>;
 using Board=std::array<std::array<int,W>,H>;
-inline const Shape shapes[7][4]={
+static const Shape shapes[7][4]={
  {{{{0,1},{1,1},{2,1},{3,1}}},{{{2,0},{2,1},{2,2},{2,3}}},{{{0,2},{1,2},{2,2},{3,2}}},{{{1,0},{1,1},{1,2},{1,3}}}},
  {{{{1,0},{2,0},{1,1},{2,1}}},{{{1,0},{2,0},{1,1},{2,1}}},{{{1,0},{2,0},{1,1},{2,1}}},{{{1,0},{2,0},{1,1},{2,1}}}},
  {{{{1,0},{0,1},{1,1},{2,1}}},{{{1,0},{1,1},{2,1},{1,2}}},{{{0,1},{1,1},{2,1},{1,2}}},{{{1,0},{0,1},{1,1},{1,2}}}},
@@ -20,17 +21,20 @@ inline const Shape shapes[7][4]={
  {{{{0,0},{0,1},{1,1},{2,1}}},{{{1,0},{2,0},{1,1},{1,2}}},{{{0,1},{1,1},{2,1},{2,2}}},{{{1,0},{1,1},{0,2},{1,2}}}},
  {{{{2,0},{0,1},{1,1},{2,1}}},{{{1,0},{1,1},{1,2},{2,2}}},{{{0,1},{1,1},{2,1},{0,2}}},{{{0,0},{1,0},{1,1},{1,2}}}}
 };
-inline constexpr char names[]="IOTSZJL";
+static constexpr char names[]="IOTSZJL";
 struct Piece { int type=0, rot=0, x=3, y=2; };
 struct State {
  Board board{}; Piece active{}; std::deque<int> queue; std::mt19937 rng;
  int hold=-1, score=0, lines=0, level=1, combo=-1; bool canHold=true, backToBack=false, over=false, paused=false;
  explicit State(unsigned seed):rng(seed){}
 };
+inline unsigned defaultSeed(){
+ return (unsigned)(std::random_device{}() ^ (unsigned)std::chrono::high_resolution_clock::now().time_since_epoch().count());
+}
 class Game {
  public:
  State s; std::vector<State> history;
- explicit Game(unsigned seed=std::random_device{}()):s(seed){ spawn(); }
+ explicit Game(unsigned seed=defaultSeed()):s(seed){ spawn(); }
  void fill(){ while(s.queue.size()<7){ std::array<int,7> b{{0,1,2,3,4,5,6}}; std::shuffle(b.begin(),b.end(),s.rng); for(int p:b)s.queue.push_back(p); } }
  bool valid(Piece p) const { for(auto c:shapes[p.type][p.rot]){int x=p.x+c[0], y=p.y+c[1]; if(x<0||x>=W||y>=H||(y>=0&&s.board[y][x]))return false;} return true; }
  void spawn(){fill(); s.active={s.queue.front(),0,3,2}; s.queue.pop_front(); fill(); s.canHold=true; if(!valid(s.active))s.over=true;}
@@ -39,7 +43,8 @@ class Game {
  void undo(){if(!history.empty()){s=history.back(); history.pop_back(); s.paused=false;}}
  void move(int dx){if(s.over||s.paused)return; Piece p=s.active;p.x+=dx;if(valid(p))s.active=p;}
  void rotate(int dir){
-  if(s.over||s.paused)return; Piece p=s.active; int from=p.rot, to=(from+dir+4)%4;
+  if(s.over||s.paused||s.active.type==1)return;
+  Piece p=s.active; int from=p.rot, to=(from+dir+4)%4;
   // SRS offsets in screen coordinates, ordered by transition 01, 10, 12, 21, 23, 32, 30, 03.
   static const Cell normal[8][5]={{{0,0},{-1,0},{-1,-1},{0,2},{-1,2}},{{0,0},{1,0},{1,1},{0,-2},{1,-2}},{{0,0},{1,0},{1,1},{0,-2},{1,-2}},{{0,0},{-1,0},{-1,-1},{0,2},{-1,2}},{{0,0},{1,0},{1,-1},{0,2},{1,2}},{{0,0},{-1,0},{-1,1},{0,-2},{-1,-2}},{{0,0},{-1,0},{-1,1},{0,-2},{-1,-2}},{{0,0},{1,0},{1,-1},{0,2},{1,2}}};
   static const Cell ik[8][5]={{{0,0},{-2,0},{1,0},{-2,1},{1,-2}},{{0,0},{2,0},{-1,0},{2,-1},{-1,2}},{{0,0},{-1,0},{2,0},{-1,-2},{2,1}},{{0,0},{1,0},{-2,0},{1,2},{-2,-1}},{{0,0},{2,0},{-1,0},{2,-1},{-1,2}},{{0,0},{-2,0},{1,0},{-2,1},{1,-2}},{{0,0},{1,0},{-2,0},{1,2},{-2,-1}},{{0,0},{-1,0},{2,0},{-1,-2},{2,1}}};

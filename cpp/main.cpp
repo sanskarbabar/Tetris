@@ -1,11 +1,12 @@
 #include "game.hpp"
+#include <cctype>
 #include <chrono>
 #include <iostream>
-#include <thread>
 #ifdef _WIN32
 #include <conio.h>
 #include <windows.h>
 #else
+#include <thread>
 #include <termios.h>
 #include <unistd.h>
 #include <sys/select.h>
@@ -13,9 +14,9 @@
 using namespace tetris;
 #ifndef _WIN32
 struct Terminal { termios old{}; Terminal(){tcgetattr(STDIN_FILENO,&old);termios t=old;t.c_lflag &= ~(ICANON|ECHO);t.c_cc[VMIN]=0;t.c_cc[VTIME]=0;tcsetattr(STDIN_FILENO,TCSANOW,&t);} ~Terminal(){tcsetattr(STDIN_FILENO,TCSANOW,&old);} };
-int key(){fd_set f;FD_ZERO(&f);FD_SET(STDIN_FILENO,&f);timeval t{0,0};if(select(STDIN_FILENO+1,&f,nullptr,nullptr,&t)<=0)return -1;unsigned char c;if(read(STDIN_FILENO,&c,1)!=1)return -1;if(c==27){char seq[2];if(read(STDIN_FILENO,&seq[0],1)==1&&seq[0]=='['&&read(STDIN_FILENO,&seq[1],1)==1){if(seq[1]=='A')return 72;if(seq[1]=='B')return 80;if(seq[1]=='C')return 77;if(seq[1]=='D')return 75;}return 'p';}return c;}
+int key(){fd_set f;FD_ZERO(&f);FD_SET(STDIN_FILENO,&f);timeval t{0,0};if(select(STDIN_FILENO+1,&f,nullptr,nullptr,&t)<=0)return -1;unsigned char c;if(read(STDIN_FILENO,&c,1)!=1)return -1;if(c==27){char seq[2];if(read(STDIN_FILENO,&seq[0],1)==1&&seq[0]=='['&&read(STDIN_FILENO,&seq[1],1)==1){if(seq[1]=='A')return 256+72;if(seq[1]=='B')return 256+80;if(seq[1]=='C')return 256+77;if(seq[1]=='D')return 256+75;}return 'p';}return std::tolower(c);}
 #else
-int key(){if(!_kbhit())return -1;int c=_getch();if(c==0||c==224)return _getch();return c;}
+int key(){if(!_kbhit())return -1;int c=_getch();if(c==0||c==224)return 256+_getch();return std::tolower(c);}
 #endif
 void render(const Game& g){
 #ifdef _WIN32
@@ -37,8 +38,14 @@ int main(){
  HANDLE h=GetStdHandle(STD_OUTPUT_HANDLE);CONSOLE_CURSOR_INFO cursor;GetConsoleCursorInfo(h,&cursor);auto old=cursor;cursor.bVisible=FALSE;SetConsoleCursorInfo(h,&cursor);system("cls");
 #endif
  Game g;auto last=std::chrono::steady_clock::now();bool running=true;render(g);
- while(running){int c=key();bool changed=c!=-1;switch(c){case 75:case 'a':g.move(-1);break;case 77:case 'd':g.move(1);break;case 80:case 's':g.tick(true);break;case 72:case 'x':g.rotate(1);break;case 'z':g.rotate(-1);break;case ' ':g.drop();break;case 'c':g.hold();break;case 'u':g.undo();break;case 27:case 'p':if(!g.s.over)g.s.paused=!g.s.paused;last=std::chrono::steady_clock::now();break;case 'r':g=Game();last=std::chrono::steady_clock::now();break;case 'q':running=false;break;}
- auto now=std::chrono::steady_clock::now();if(!g.s.paused&&!g.s.over&&std::chrono::duration_cast<std::chrono::milliseconds>(now-last).count()>=g.gravity()){g.tick();last=now;changed=true;}if(changed&&running)render(g);std::this_thread::sleep_for(std::chrono::milliseconds(10));}
+ while(running){int c=key();bool changed=c!=-1;switch(c){case 256+75:case 'a':g.move(-1);break;case 256+77:case 'd':g.move(1);break;case 256+80:case 's':g.tick(true);break;case 256+72:case 'x':g.rotate(1);break;case 'z':g.rotate(-1);break;case ' ':g.drop();break;case 'c':g.hold();break;case 'u':g.undo();break;case 27:case 'p':if(!g.s.over)g.s.paused=!g.s.paused;last=std::chrono::steady_clock::now();break;case 'r':g=Game();last=std::chrono::steady_clock::now();break;case 'q':running=false;break;}
+ auto now=std::chrono::steady_clock::now();if(!g.s.paused&&!g.s.over&&std::chrono::duration_cast<std::chrono::milliseconds>(now-last).count()>=g.gravity()){g.tick();last=now;changed=true;}if(changed&&running)render(g);
+#ifdef _WIN32
+ Sleep(10);
+#else
+ std::this_thread::sleep_for(std::chrono::milliseconds(10));
+#endif
+ }
 #ifdef _WIN32
  SetConsoleCursorInfo(h,&old);
 #else
